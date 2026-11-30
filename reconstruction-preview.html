@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Namma Space | Partial Video Reconstruction</title>
+<style>
+:root{color-scheme:dark;--bg:#08111e;--panel:#111f30;--text:#eaf1f8;--muted:#9fb0c2;--line:#26394f;--accent:#65baff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px 5vw;border-bottom:1px solid var(--line)}
+a{color:var(--accent);text-decoration:none}
+main{max-width:1180px;margin:auto;padding:28px 5vw}
+h1{font-size:clamp(24px,4vw,36px);margin:0 0 8px}
+.subtitle{color:var(--muted);margin:0 0 20px}
+.notice{padding:14px 16px;border:1px solid #6b5228;background:#2a2115;color:#f3d9a8;border-radius:10px;margin-bottom:16px}
+#stage{height:min(68vh,680px);min-height:380px;background:#050a11;border:1px solid var(--line);border-radius:12px;overflow:hidden;position:relative}
+#stage canvas{display:block;width:100%;height:100%}
+#status{position:absolute;left:12px;bottom:12px;padding:7px 10px;border-radius:8px;background:#101c2add;color:var(--muted);font-size:12px}
+.meta{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.meta span,.point-size{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 11px;color:var(--muted)}
+.point-size{display:flex;align-items:center;gap:10px}
+.point-size input{width:140px;accent-color:var(--accent)}
+.point-size output{min-width:3em;color:var(--text);font-variant-numeric:tabular-nums}
+@media(max-width:600px){header{align-items:flex-start;flex-direction:column}#stage{min-height:320px}}
+</style>
+</head>
+<body>
+<header>
+  <strong>Namma Space · Reconstruction Preview</strong>
+  <a href="namaa-2.html">Back to Round 2 demo</a>
+</header>
+<main>
+  <h1>Video-derived sparse point cloud</h1>
+  <p class="subtitle">This view contains the 3D points reconstructed from your uploaded video. <a href="f4splat-preview.html">Open the optional F4Splat predicted scene ↗</a></p>
+  <div class="notice">Partial sparse reconstruction: unregistered parts of the video are absent. This is not a solid mesh and is not ready for obstacle-aware navigation.</div>
+  <div id="stats" class="meta"></div>
+  <label class="point-size" for="pointSize">Point size
+    <input id="pointSize" type="range" min="0.04" max="0.18" step="0.005" value="0.10">
+    <output id="pointSizeValue" for="pointSize">0.100</output>
+  </label>
+  <div id="stage"><div id="status">Loading reconstruction…</div></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/PLYLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function(){
+  const stage=document.getElementById("stage");
+  const status=document.getElementById("status");
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x070d16);
+  const camera=new THREE.PerspectiveCamera(55,1,0.01,1000);
+  const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:"high-performance"});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  stage.insertBefore(renderer.domElement,stage.firstChild);
+  const controls=new THREE.OrbitControls(camera,renderer.domElement);
+  controls.enableDamping=true;
+  fetch("assets/reconstruction-summary.json?v=video3")
+    .then(response=>response.ok?response.json():Promise.reject(new Error("Reconstruction summary not found")))
+    .then(summary=>{
+      document.getElementById("stats").innerHTML=
+        `<span>Registered frames: ${summary.registered_frames} / ${summary.sampled_frames}</span>`+
+        `<span>Colored points: ${summary.sparse_points.toLocaleString()}</span>`+
+        `<span>Source: ${summary.source}</span>`;
+    })
+    .catch(()=>{});
+
+  new THREE.PLYLoader().load("assets/reconstruction-partial.ply?v=video3",geometry=>{
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    const material=new THREE.PointsMaterial({size:0.1,sizeAttenuation:true,vertexColors:true});
+    const points=new THREE.Points(geometry,material);
+    scene.add(points);
+    const pointSize=document.getElementById("pointSize");
+    const pointSizeValue=document.getElementById("pointSizeValue");
+    pointSize.addEventListener("input",()=>{
+      material.size=Number(pointSize.value);
+      pointSizeValue.value=Number(pointSize.value).toFixed(3);
+    });
+    const center=geometry.boundingBox.getCenter(new THREE.Vector3());
+    const radius=Math.max(geometry.boundingSphere.radius,1);
+    controls.target.copy(center);
+    camera.position.copy(center).add(new THREE.Vector3(radius*1.35,radius*.7,radius*1.8));
+    camera.near=Math.max(radius/1000,.01);
+    camera.far=radius*20;
+    camera.updateProjectionMatrix();
+    controls.update();
+    status.textContent="Drag to orbit · scroll to zoom";
+  },undefined,error=>{
+    status.textContent="Could not load the point cloud. Run reconstruct_video.py first.";
+    console.error(error);
+  });
+
+  function resize(){
+    const width=stage.clientWidth,height=stage.clientHeight;
+    renderer.setSize(width,height);
+    camera.aspect=width/height;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener("resize",resize);
+  resize();
+  (function render(){requestAnimationFrame(render);controls.update();renderer.render(scene,camera)})();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Namma Space | F4Splat Video Prediction</title>
+<style>
+:root{color-scheme:dark;--bg:#08111e;--panel:#111f30;--text:#eaf1f8;--muted:#9fb0c2;--line:#26394f;--accent:#65baff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px 5vw;border-bottom:1px solid var(--line)}
+a{color:var(--accent);text-decoration:none}
+main{max-width:1180px;margin:auto;padding:28px 5vw}
+h1{font-size:clamp(24px,4vw,36px);margin:0 0 8px}
+.subtitle{color:var(--muted);margin:0 0 20px}
+.notice{padding:14px 16px;border:1px solid #6b5228;background:#2a2115;color:#f3d9a8;border-radius:10px;margin-bottom:16px}
+#stage{height:min(68vh,680px);min-height:380px;background:#050a11;border:1px solid var(--line);border-radius:12px;overflow:hidden;position:relative}
+#status{position:absolute;z-index:1;left:12px;bottom:12px;padding:7px 10px;border-radius:8px;background:#101c2add;color:var(--muted);font-size:12px;pointer-events:none}
+.meta{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.meta span{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 11px;color:var(--muted)}
+@media(max-width:600px){header{align-items:flex-start;flex-direction:column}#stage{min-height:320px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js"}}
+</script>
+</head>
+<body>
+<header>
+  <strong>Namma Space · F4Splat video prediction</strong>
+  <a href="reconstruction-preview.html">Back to measured video points</a>
+</header>
+<main>
+  <h1>Predicted dense Gaussian scene</h1>
+  <p class="subtitle">This view appears after running the F4Splat GPU export on sampled frames from your video.</p>
+  <div class="notice">F4Splat predicts a view-synthesis scene; it is not the measured COLMAP reconstruction and is not suitable for collision or navigation geometry.</div>
+  <div id="stats" class="meta"></div>
+  <div id="stage"><div id="status">Checking for a F4Splat export…</div></div>
+</main>
+<script type="module">
+import * as GaussianSplats3D from "https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-splats-3d@0.4.7/build/gaussian-splats-3d.module.js";
+
+const stage = document.getElementById("stage");
+const status = document.getElementById("status");
+const summaryUrl = `assets/reconstruction-f4splat-summary.json?v=${Date.now()}`;
+
+function showStats(summary) {
+  const stats = document.getElementById("stats");
+  const items = [
+    `Gaussian splats: ${summary.gaussian_count.toLocaleString()}`,
+    `Input views: ${summary.sampled_views}`,
+    `Model: ${summary.model}`,
+    `Source: ${summary.source}`
+  ];
+  for (const text of items) {
+    const item = document.createElement("span");
+    item.textContent = text;
+    stats.appendChild(item);
+  }
+}
+
+fetch(summaryUrl)
+  .then(response => {
+    if (!response.ok) throw new Error("F4Splat output not found");
+    return response.json();
+  })
+  .then(summary => {
+    showStats(summary);
+    const viewer = new GaussianSplats3D.Viewer({
+      rootElement: stage,
+      gpuAcceleratedSort: true,
+      initialCameraPosition: [0, 0, 3],
+      initialCameraLookAt: [0, 0, 0]
+    });
+    return viewer.addSplatScene(
+      `assets/reconstruction-f4splat.ply?v=${Date.now()}`,
+      { progressiveLoad: true, showLoadingUI: true }
+    ).then(() => {
+      status.textContent = "Drag to orbit · scroll to zoom";
+      viewer.start();
+    });
+  })
+  .catch(error => {
+    status.textContent = error.message === "F4Splat output not found"
+      ? "No F4Splat export yet. Run run_f4splat_video.py on the CUDA machine, then refresh."
+      : "Could not load the F4Splat scene. Check the browser console for details.";
+    console.error(error);
+  });
+</script>
+</body>
+</html>

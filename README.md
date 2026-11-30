@@ -137,3 +137,98 @@ The PDF does not mandate a programming language, web framework, reconstruction t
 **Round 3:** Prove the system works on a new venue at IIT Bombay.
 
 *Capture reality. Reconstruct the space. Make it explorable.*
+
+## Round 2 implementation
+
+The Round 2 demo adds a spatial POI index, alias-aware search, direct POI
+selection in the 3D scene, and an obstacle-aware A* route shown on the floor.
+The route is generated from the same blocked grid used to expand furniture and
+architectural geometry, so the visual route does not pass through walls or large
+furniture.
+
+The sample room now uses procedural furniture detail, textured floor and walls,
+and room lighting instead of rendering every object as one box. The uploaded
+video is retained as a capture reference; this prototype does not infer room
+geometry or textures from video yet. The room layout remains configured in the
+viewer code.
+
+### Local video reconstruction preview
+
+The separate `reconstruction-preview.html` page displays the best sparse
+colored point cloud recovered from a video. It is an incomplete reconstruction,
+not a dense mesh and not navigation-ready. The CPU-only pipeline uses COLMAP
+feature matching; dense COLMAP stereo requires CUDA and is not available on all
+machines.
+
+On Windows, use Python 3.11 and run:
+
+```powershell
+py -3.11 -m pip install -r requirements.txt
+py -3.11 reconstruct_video.py "C:\path\to\walkthrough.mp4"
+```
+
+For a selected segment, increase sampling density with
+`--sample-fps 8 --start-seconds 27 --end-seconds 55`.
+
+Then serve the project folder and open `reconstruction-preview.html`. For
+reliable matching, record one continuous area slowly with substantial overlap;
+WhatsApp-compressed video and rapid scene changes reduce reconstruction quality.
+
+### Optional F4Splat GPU prediction
+
+The measured COLMAP point cloud remains the source for the room reconstruction.
+For a denser, predicted view-synthesis model, `run_f4splat_video.py` samples
+frames from the same video and exports F4Splat's predicted Gaussians to
+`assets/reconstruction-f4splat.ply`. This output is kept separate and is not
+navigation-ready geometry.
+
+The [F4Splat project](https://github.com/mlvlab/F4Splat) documents Python 3.11
+and CUDA 12.8. Run this workflow on an NVIDIA CUDA machine, preferably Linux or
+WSL2; it cannot run on the Intel Arc-only development machine.
+
+```bash
+conda create -y -n f4splat python=3.11
+conda activate f4splat
+pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+git clone https://github.com/mlvlab/F4Splat.git ~/F4Splat
+cd ~/F4Splat
+pip install --no-build-isolation -r requirements.txt
+```
+
+In another terminal, activate the same environment and run the exporter from
+`Namma_Space_work`:
+
+```bash
+python run_f4splat_video.py "/path/to/WhatsApp Video 2026-11-30 at 10.27.19 AM.mp4" \
+  --f4splat-repo ~/F4Splat --start-seconds 27 --end-seconds 55 \
+  --views 8 --budget-ratio 0.2
+```
+
+The first run downloads the pretrained `re10k-2view` weights. After export,
+open `f4splat-preview.html` through the local web server. The upstream F4Splat
+code repository is MIT-licensed. Check the checkpoint's model-card terms
+before redistributing downloaded weights, and cite the upstream project/paper
+when presenting results.
+
+### Run locally
+
+Use Python 3.11 or 3.12 for the best OpenCV and NumPy wheel compatibility.
+
+```bash
+python -m pip install -r requirements.txt
+python namaa-backend.py
+```
+
+Open `namaa-1.html` for the project overview or `namaa-2.html` for the full
+upload, viewer, POI search, and navigation demo. `namaa-2.html` can be served
+with any static server:
+
+```bash
+python -m http.server 8080
+```
+
+The backend provides:
+
+- `GET /api/pois?query=desk` — spatial POI search
+- `POST /api/navigation` — A* route calculation for a width/depth grid
+- `POST /api/process-video` — keyframe extraction for uploaded captures

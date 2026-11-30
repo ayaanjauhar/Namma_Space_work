@@ -2,8 +2,11 @@ import os
 import cv2
 import numpy as np
 import base64
+import heapq
+from typing import List, Optional, Tuple
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 app = FastAPI(title="Namma Space Advanced Computer Vision 3D Engine")
 
@@ -17,6 +20,101 @@ app.add_middleware(
 
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+class NavigationRequest(BaseModel):
+    width: int = Field(24, ge=2, le=200)
+    depth: int = Field(20, ge=2, le=200)
+    start: List[int]
+    goal: List[int]
+    blocked: List[List[int]] = []
+
+
+class POI(BaseModel):
+    id: str
+    name: str
+    aliases: List[str]
+    position: List[float]
+    zone: str
+
+
+POIS = [
+    POI(id="entry", name="Main Entrance", aliases=["door", "gate", "entry"], position=[0, 8], zone="Entry"),
+    POI(id="reception", name="Reception", aliases=["desk", "front desk", "welcome"], position=[-6, 7], zone="Lobby"),
+    POI(id="bed-1", name="Hostel Bed 1", aliases=["bed", "bunk", "sleeping"], position=[-10, 4], zone="Sleeping"),
+    POI(id="bed-2", name="Hostel Bed 2", aliases=["bed", "bunk", "sleeping"], position=[-10, -3], zone="Sleeping"),
+    POI(id="study-desk", name="Study Desk and Chair", aliases=["desk", "chair", "study", "workspace"], position=[-10.5, -8], zone="Study"),
+    POI(id="wardrobe", name="Steel Wardrobe", aliases=["locker", "wardrobe", "storage", "cupboard"], position=[10.5, -7], zone="Storage"),
+    POI(id="shoe-rack", name="Shoe Rack", aliases=["shoes", "rack", "storage"], position=[10.5, 8.5], zone="Entry"),
+    POI(id="washroom", name="Attached Washroom", aliases=["bathroom", "toilet", "washroom"], position=[4, -8], zone="Washroom"),
+]
+
+
+def find_route(width: int, depth: int, start: List[int], goal: List[int], blocked: List[List[int]]):
+    sx, sz = start
+    gx, gz = goal
+    if not (0 <= sx < width and 0 <= sz < depth and 0 <= gx < width and 0 <= gz < depth):
+        raise HTTPException(status_code=400, detail="Start or goal is outside the spatial map.")
+
+    blocked_set = {tuple(cell) for cell in blocked}
+    if (sx, sz) in blocked_set or (gx, gz) in blocked_set:
+        raise HTTPException(status_code=409, detail="Start or goal is occupied by an obstacle.")
+
+    directions = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    queue = [(0, 0, sx, sz)]
+    sequence = 0
+    came_from = {(sx, sz): None}
+    cost = {(sx, sz): 0}
+
+    while queue:
+        _, _, x, z = heapq.heappop(queue)
+        if (x, z) == (gx, gz):
+            route = []
+            current = (gx, gz)
+            while current is not None:
+                route.append(list(current))
+                current = came_from[current]
+            route.reverse()
+            return route
+
+        for dx, dz in directions:
+            nx, nz = x + dx, z + dz
+            neighbor = (nx, nz)
+            if not (0 <= nx < width and 0 <= nz < depth):
+                continue
+            if neighbor in blocked_set:
+                continue
+
+            next_cost = cost[(x, z)] + 1
+            if neighbor not in cost or next_cost < cost[neighbor]:
+                cost[neighbor] = next_cost
+                came_from[neighbor] = (x, z)
+                heuristic = abs(nx - gx) + abs(nz - gz)
+                sequence += 1
+                heapq.heappush(queue, (next_cost + heuristic, sequence, nx, nz))
+
+    raise HTTPException(status_code=404, detail="No walkable route found.")
+
+
+@app.get("/api/pois")
+async def list_pois(query: Optional[str] = None):
+    if not query:
+        return {"pois": POIS}
+
+    needle = query.strip().lower()
+    matches = []
+    for poi in POIS:
+        searchable = " ".join([poi.name, poi.zone, *poi.aliases]).lower()
+        if needle in searchable:
+            matches.append(poi)
+    return {"pois": matches}
+
+
+@app.post("/api/navigation")
+async def navigate(request: NavigationRequest):
+    route = find_route(request.width, request.depth, request.start, request.goal, request.blocked)
+    world_route = [[x - request.width / 2 + 0.5, z - request.depth / 2 + 0.5] for x, z in route]
+    return {"route": route, "world_route": world_route, "steps": len(route) - 1}
 
 @app.post("/api/process-video")
 async def process_video(file: UploadFile = File(...)):
